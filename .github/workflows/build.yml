@@ -8,9 +8,20 @@ on:
       - 'base/**'
       - 'trixie-*/Dockerfile'
       - 'scripts/*.sh'
+  # Called by scheduled-refresh.yml to rebuild everything with fresh dependencies
+  workflow_call:
+    inputs:
+      refresh:
+        description: Bust the layer cache to pull fresh dependencies
+        type: boolean
+        default: false
 
 env:
   REGISTRY: ghcr.io
+  # Overriding APT_REFRESH invalidates every base layer after it (and so every
+  # variant layer), pulling the latest apt packages, Claude Code, uv, Bun, etc.
+  # run_id is identical across jobs, so the variants' base rebuild still hits cache.
+  APT_REFRESH_ARG: ${{ inputs.refresh && format('APT_REFRESH={0}', github.run_id) || '' }}
 
 jobs:
   # ── Phase 1: Build base image + populate GHA cache ──────────────────────────
@@ -68,6 +79,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             INSTALL_DOCKER=${{ matrix.install_docker }}
+            ${{ env.APT_REFRESH_ARG }}
           cache-from: type=gha,scope=${{ matrix.scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
 
@@ -207,6 +219,7 @@ jobs:
           tags: localhost:5000/devcontainer-base:latest
           build-args: |
             INSTALL_DOCKER=${{ matrix.install_docker }}
+            ${{ env.APT_REFRESH_ARG }}
           cache-from: type=gha,scope=${{ matrix.base_scope }}
 
       - name: Rebuild VNC from cache and push to local registry
