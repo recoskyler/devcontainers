@@ -24,6 +24,7 @@ This is a project containing pre-configured Dockerfiles for building and hosting
     - workflows
       - build.yml
       - check.yml (PR build check — blocks merge on failure)
+      - scheduled-refresh.yml (weekly cron — calls build.yml to rebuild with fresh dependencies)
 
 ## Dockerfile conventions
 
@@ -43,6 +44,7 @@ This is a project containing pre-configured Dockerfiles for building and hosting
 - Variant jobs use a `registry:2` service container + `build-contexts` (via `matrix.build_contexts`) to remap FROM images to the local registry — no Dockerfile changes needed
 - The flutter variant has a three-tier chain (base -> VNC -> flutter) with a conditional VNC rebuild step (`if: matrix.needs_vnc`)
 - `build.yml` writes GHA cache (`cache-to`); `check.yml` only reads it (`cache-from`)
+- `scheduled-refresh.yml` calls `build.yml` via `workflow_call` with `refresh: true`, which passes `APT_REFRESH=<run_id>` to the base builds (busting every layer so unpinned deps like apt, Claude Code, uv, Bun update); it only overwrites the existing `latest` tags (no new tags). A follow-up `cleanup` job (dataaxiom/ghcr-cleanup-action, SHA-pinned) deletes untagged image versions older than 4 weeks — don't swap it for actions/delete-package-versions, which deletes provenance/attestation child manifests and breaks tagged images. Pinned versions (`NODE_VERSION`, nvm, delta, Go, kubectl minor) still need manual bumps
 - GHA cache scopes: `base`, `bun`, `php`, `rust`, `vnc`, `flutter` (plus `base-nodocker`, `bun-nodocker`, `php-nodocker`, `rust-nodocker`, `vnc-nodocker`, `flutter-nodocker` for the no-docker builds)
 
 ## Testing and validation

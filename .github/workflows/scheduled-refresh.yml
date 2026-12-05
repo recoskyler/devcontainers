@@ -1,0 +1,58 @@
+name: Scheduled Dependency Refresh
+
+# Rebuilds every image from scratch so unpinned dependencies (apt packages,
+# Claude Code, uv, Bun, Homebrew, rustup, Flutter, global npm packages, ...)
+# pick up their latest releases, then overwrites :latest (and :latest-nodocker)
+# on GHCR. The previous image stays in GHCR as an untagged version.
+#
+# Schedules only run from the default branch (latest).
+
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      cleanup-dry-run:
+        description: Only log which untagged versions the cleanup would delete
+        type: boolean
+        default: false
+
+# Never run two full refreshes at once (e.g. a manual run overlapping the cron)
+concurrency:
+  group: scheduled-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build.yml
+    with:
+      refresh: true
+
+  # Each refresh moves :latest, leaving the previous image as an untagged
+  # version. Keep 4 weeks of them as a rollback window (pull by digest) and
+  # delete the rest. Skipped if the refresh failed, so nothing is pruned while
+  # :latest might be broken.
+  #
+  # Not actions/delete-package-versions: build-push-action attaches provenance
+  # attestations, so every tagged image is an index whose child manifests show
+  # up as *untagged* versions. Deleting those breaks the tagged image. This
+  # action walks the index and only deletes images nothing references.
+  cleanup:
+    needs: refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - name: Delete untagged image versions older than 4 weeks
+        uses: dataaxiom/ghcr-cleanup-action@d52806a0dc70b430571a37da1fde39733ffd640f # v1.2.2
+        with:
+          # -nodocker builds are tags inside these same packages
+          packages: devcontainer-base,trixie-bun-nvm-uv-claude,trixie-php-nvm-uv-claude,trixie-rust-nvm-uv-claude,trixie-vnc-nvm-uv-claude,trixie-vnc-flutter-rust-nvm-uv-claude
+          delete-untagged: true
+          older-than: 4 weeks
+          validate: true
+          dry-run: ${{ inputs.cleanup-dry-run == true }}
